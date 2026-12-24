@@ -1,0 +1,66 @@
+name: sectube
+
+# VPS deployment compose file. Every service here is `image:`, never
+# `build:`: images are built and pushed to GHCR by
+# .github/workflows/docker-build.yml, so deploying/updating on the VPS is
+# just `docker compose -f docker-compose.prod.yml pull && ... up -d`, never
+# a source checkout or a build. See docker-compose.yml for the local dev
+# version (which does build from source) and DEPLOY.md for the full
+# VPS setup.
+#
+# No mongodb service: SecTube connects to a remote MongoDB (Atlas) via
+# MONGODB_URI in .env, not a container this stack runs.
+#
+# Only `frontend` is meant to get a public nginx route (see DEPLOY.md).
+# `backend`'s HTTP port stays bound to 127.0.0.1 only; its RTMP port (1935)
+# is bound to all interfaces since streamers' OBS needs to reach it
+# directly from the internet, matching this VPS's existing blink/app/decrity
+# convention otherwise.
+
+services:
+  backend:
+    image: ghcr.io/maltoishere/sectube-backend:latest
+    container_name: sectube-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - '127.0.0.1:5000:5000'
+      - '1935:1935'
+    volumes:
+      - backend-uploads:/app/uploads
+      - backend-videos:/app/videos
+      - backend-thumbnails:/app/thumbnails
+      - backend-avatars:/app/avatars
+      - backend-streams:/app/streams
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:5000/api/health']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    networks:
+      - sectube-network
+
+  frontend:
+    image: ghcr.io/maltoishere/sectube-frontend:latest
+    container_name: sectube-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:8080:80'
+    networks:
+      - sectube-network
+
+networks:
+  sectube-network:
+    driver: bridge
+
+volumes:
+  backend-uploads:
+  backend-videos:
+  backend-thumbnails:
+  backend-avatars:
+  backend-streams:
